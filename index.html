@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>信用分數因子與復原模擬器（示意模型）</title>
+<style>
+:root{--bg:#0f172a;--card:#1e293b;--ink:#e2e8f0;--mut:#94a3b8;--acc:#38bdf8;--acc2:#f59e0b;--bad:#f87171;--ok:#34d399;--line:#334155}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;background:var(--bg);color:var(--ink);line-height:1.55}
+header{padding:20px 16px 8px;max-width:1060px;margin:auto}
+h1{font-size:1.55rem;margin:0 0 6px}
+.sub{color:var(--mut);margin:0}
+main{max-width:1060px;margin:auto;padding:12px 16px 32px;display:grid;gap:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.card h2{font-size:1.08rem;margin:0 0 10px}
+.warn{border:1px solid var(--acc2);background:rgba(245,158,11,.12);border-radius:12px;padding:12px 14px;font-size:.95rem}
+.warn b{color:var(--acc2)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px 20px}
+label.ctl{display:block;font-size:.9rem;color:var(--mut)}
+label.ctl output{float:right;color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc);margin:6px 0 2px}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+button{background:#0b1220;color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:8px 14px;cursor:pointer;font-size:.92rem}
+button:hover{border-color:var(--acc)}
+button.primary{background:var(--acc);color:#082f49;border-color:var(--acc);font-weight:700}
+button.danger{border-color:var(--bad);color:var(--bad)}
+button.good{border-color:var(--ok);color:var(--ok)}
+.scorewrap{display:flex;flex-wrap:wrap;gap:18px;align-items:center}
+.bignum{font-size:3.4rem;font-weight:800;line-height:1;font-variant-numeric:tabular-nums}
+.band{font-size:1.05rem;font-weight:700}
+.mut{color:var(--mut);font-size:.88rem}
+.factor{margin:10px 0}
+.factor .row{display:flex;justify-content:space-between;font-size:.92rem}
+.factor .bar{height:12px;background:#0b1220;border:1px solid var(--line);border-radius:999px;overflow:hidden;margin-top:4px}
+.factor .fill{height:100%;border-radius:999px;transition:width .3s}
+canvas{width:100%;height:auto;display:block;background:#0b1220;border:1px solid var(--line);border-radius:12px}
+.legend{font-size:.85rem;color:var(--mut);margin-top:8px}
+table{width:100%;border-collapse:collapse;font-size:.92rem;font-variant-numeric:tabular-nums}
+th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:right}
+th:first-child,td:first-child{text-align:left}
+th{color:var(--mut);font-weight:600}
+#eventLog{margin:0;padding-left:20px;font-size:.92rem;color:var(--mut)}
+footer{max-width:1060px;margin:auto;padding:0 16px 40px;color:var(--mut);font-size:.85rem}
+@media(max-width:560px){h1{font-size:1.3rem}.bignum{font-size:2.6rem}}
+</style>
+</head>
+<body>
+<header>
+<h1>💳 信用分數因子與復原模擬器</h1>
+<p class="sub">遲繳一次要多久才「養」回來？把卡刷爆和還清卡債，哪個影響大？用示意模型拆解五大因子，模擬事件發生後 5 年的分數軌跡。</p>
+</header>
+<main>
+<div class="warn"><b>⚠️ 非投資建議・示意模型：</b>本頁的評分公式是<b>教學示意（educational）模型</b>，權重僅參考公開資料中常見的因子分類概念，<b>不是</b> FICO、VantageScore、台灣金融聯合徵信中心（聯徵中心）或任何銀行／徵信機構的真實公式——真實公式皆為不公開的專有模型，且各國制度不同。所有分數皆為模擬／示意資料，不代表你的真實信用狀況，<b>不構成投資、借貸或財務建議</b>。查詢自身信用請洽聯徵中心等正式管道。</div>
+
+<section class="card">
+<h2>👤 目前的信用檔案（起始狀態）</h2>
+<div class="grid">
+<label class="ctl">信用卡額度使用率<output id="oUtil"></output>
+<input type="range" id="inUtil" min="0" max="100" step="1" value="25"></label>
+<label class="ctl">最舊帳戶年資<output id="oAge"></output>
+<input type="range" id="inAge" min="0" max="30" step="0.5" value="6"></label>
+<label class="ctl">過去 12 個月新申請查詢次數<output id="oInq"></output>
+<input type="range" id="inInq" min="0" max="10" step="1" value="1"></label>
+<label class="ctl">信用種類（卡／房貸／車貸／信貸…）<output id="oMix"></output>
+<input type="range" id="inMix" min="0" max="5" step="1" value="3"></label>
+<label class="ctl">既有遲繳紀錄（最嚴重）<output id="oLate"></output>
+<input type="range" id="inLate" min="0" max="3" step="1" value="0"></label>
+<label class="ctl">該遲繳距今（月）<output id="oLateAge"></output>
+<input type="range" id="inLateAge" min="0" max="84" step="1" value="6"></label>
+</div>
+<div class="btns">
+<button data-preset="good">🌟 模範生</button>
+<button data-preset="newbie">🌱 信用小白</button>
+<button data-preset="maxed">🔥 刷爆族</button>
+<button data-preset="late">⏰ 遲繳過一次</button>
+</div>
+</section>
+
+<section class="card">
+<h2>🎯 示意分數（300–850）</h2>
+<div class="scorewrap">
+<div><div class="bignum" id="bigScore">–</div><div class="band" id="bandLab">–</div></div>
+<div class="mut" id="scoreNote" style="max-width:520px"></div>
+</div>
+<div id="factors"></div>
+<p class="mut">五因子權重（示意）：繳款紀錄 35%、額度使用率 30%、信用歷史長度 15%、新信用申請 10%、信用組合 10%。每個因子先算 0–100 子分數，加權後線性映射到 300–850。真實評分模型並非如此線性拆解，此處僅為教學示意。</p>
+</section>
+
+<section class="card">
+<h2>⚡ 加入事件，看未來 60 個月的復原軌跡</h2>
+<div class="btns" style="margin-top:0">
+<button class="danger" data-event="late30">⏰ 遲繳 30 天</button>
+<button class="danger" data-event="late60">⏰ 遲繳 60 天</button>
+<button class="danger" data-event="late90">🚨 遲繳 90 天</button>
+<button class="danger" data-event="maxOut">🔥 刷爆信用卡（使用率 95%）</button>
+<button class="good" data-event="payDown">✅ 還清卡債（使用率 5%）</button>
+<button data-event="openCard">🆕 新辦一張卡（查詢 +1）</button>
+<button data-event="spree">🛍️ 連續申請 3 次</button>
+<button id="clearEvents">↩ 清除所有事件</button>
+</div>
+<canvas id="trajCv" width="980" height="340" style="margin-top:14px"></canvas>
+<div class="legend">藍線＝加入事件後的示意分數；灰虛線＝什麼都不做（僅隨時間老化）的基準。遲繳影響隨時間衰減、約 7 年後自紀錄消失；使用率則是「當下狀態」，還清後下個月就反映——這是兩者復原速度差異的核心。</div>
+<ul id="eventLog"></ul>
+<div style="overflow-x:auto;margin-top:10px">
+<table id="trajTable"><thead><tr><th>時間點</th><th>事件情境分數</th><th>基準分數</th><th>差距</th></tr></thead><tbody></tbody></table>
+</div>
+</section>
+
+<section class="card">
+<h2>🧠 模型簡化說明（誠實標示）</h2>
+<ul class="mut" style="margin:0;padding-left:20px">
+<li>權重與子分數曲線皆為教學示意，非任何徵信機構公式；台灣聯徵中心評分（200–800 分）與美國 FICO（300–850）的因子與尺度都不同。</li>
+<li>遲繳懲罰以指數衰減近似（半衰期約 17 個月）、84 個月後移除；真實模型還看遲繳次數、金額與整體檔案厚度。</li>
+<li>使用率採分段線性曲線；真實模型同時看單卡與總使用率、餘額金額等。</li>
+<li>未納入：催收／呆帳／破產、公共紀錄、收入與負債比（那是銀行核貸審查，不是信用分數本身）。</li>
+<li>「什麼都不做」基準假設使用率不變、無新遲繳，僅帳戶年資與紀錄老化。</li>
+</ul>
+</section>
+</main>
+<footer>
+<p><b>免責聲明：</b>本網站為非營利教育用途之互動模擬，評分模型為示意設計，與任何徵信機構或金融機構之真實評分無關，內容不構成投資建議、借貸建議或財務規劃建議。作者不對使用本頁資訊所生之任何損失負責；個人信用查詢請洽財團法人金融聯合徵信中心等正式管道。</p>
+<p>Credit Score Factors &amp; Recovery — illustrative educational model only. All data simulated.</p>
+</footer>
+<script>
+"use strict";
+/* ---------- illustrative scoring model (pure functions) ---------- */
+const WEIGHTS={payment:0.35,utilization:0.30,history:0.15,newCredit:0.10,mix:0.10};
+const FACTOR_LABELS={payment:"繳款紀錄",utilization:"額度使用率",history:"信用歷史長度",newCredit:"新信用申請",mix:"信用組合"};
+const LATE_PENALTY={30:38,60:54,90:70};        /* subscore points at age 0 */
+const LATE_HALF_LIFE=17;                          /* months */
+const LATE_EXPIRE=84;                             /* months (7 years) */
+const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));
+const UTIL_POINTS=[[0,94],[0.01,100],[0.09,100],[0.29,86],[0.49,69],[0.74,45],[0.9,28],[0.99,20],[1.2,12]];
+function utilizationScore(u){
+  u=clamp(u,0,1.2);
+  for(let i=1;i<UTIL_POINTS.length;i++){
+    const[x1,y1]=UTIL_POINTS[i-1],[x0,y0]=UTIL_POINTS[i];
+    if(u<=x0)return y1+(y0-y1)*(u-x1)/(x0-x1);
+  }
+  return UTIL_POINTS[UTIL_POINTS.length-1][1];
+}
+function paymentScore(lates){
+  let penalty=0;
+  (lates||[]).forEach(l=>{
+    if(l.ageMonths>=LATE_EXPIRE)return;
+    const base=LATE_PENALTY[l.severity]||LATE_PENALTY[30];
+    penalty+=base*Math.pow(0.5,l.ageMonths/LATE_HALF_LIFE);
+  });
+  return clamp(100-penalty,2,100);
+}
+function historyScore(oldestMonths){return clamp(100*(1-Math.exp(-Math.max(0,oldestMonths)/72)),0,100);}
+function newCreditScore(inquiries){
+  let penalty=0;
+  (inquiries||[]).forEach(q=>{if(q.ageMonths<12)penalty+=13*(1-q.ageMonths/24);});
+  return clamp(100-penalty,5,100);
+}
+const MIX_SCORES=[18,45,65,80,92,100];
+function mixScore(types){return MIX_SCORES[clamp(Math.round(types),0,5)];}
+/* profile: {utilization 0..1, oldestMonths, lates:[{severity,ageMonths}],
+             inquiries:[{ageMonths}], mixTypes} */
+function factorScores(profile){
+  return{payment:paymentScore(profile.lates),
+    utilization:utilizationScore(profile.utilization),
+    history:historyScore(profile.oldestMonths),
+    newCredit:newCreditScore(profile.inquiries),
+    mix:mixScore(profile.mixTypes)};
+}
+function computeScore(profile){
+  const f=factorScores(profile);
+  let weighted=0;for(const k in WEIGHTS)weighted+=WEIGHTS[k]*f[k];
+  return{score:Math.round(clamp(300+5.5*weighted,300,850)),weighted:weighted,factors:f};
+}
+function band(score){
+  if(score>=800)return{label:"極佳（示意）",color:"#34d399"};
+  if(score>=740)return{label:"優良（示意）",color:"#38bdf8"};
+  if(score>=670)return{label:"普通（示意）",color:"#f59e0b"};
+  if(score>=580)return{label:"偏弱（示意）",color:"#fb923c"};
+  return{label:"不良（示意）",color:"#f87171"};
+}
+function cloneProfile(p){return{utilization:p.utilization,oldestMonths:p.oldestMonths,mixTypes:p.mixTypes,
+  lates:p.lates.map(l=>({severity:l.severity,ageMonths:l.ageMonths})),
+  inquiries:p.inquiries.map(q=>({ageMonths:q.ageMonths}))};}
+const EVENTS={
+  late30:{label:"遲繳 30 天",apply:p=>{p.lates.push({severity:30,ageMonths:0});}},
+  late60:{label:"遲繳 60 天",apply:p=>{p.lates.push({severity:60,ageMonths:0});}},
+  late90:{label:"遲繳 90 天",apply:p=>{p.lates.push({severity:90,ageMonths:0});}},
+  maxOut:{label:"刷爆信用卡（使用率 95%）",apply:p=>{p.utilization=0.95;}},
+  payDown:{label:"還清卡債（使用率 5%）",apply:p=>{p.utilization=0.05;}},
+  openCard:{label:"新辦一張卡（查詢 +1）",apply:p=>{p.inquiries.push({ageMonths:0});}},
+  spree:{label:"連續申請 3 次",apply:p=>{for(let i=0;i<3;i++)p.inquiries.push({ageMonths:0});}}
+};
+function ageProfile(p,months){
+  p.oldestMonths+=months;
+  p.lates.forEach(l=>l.ageMonths+=months);
+  p.inquiries.forEach(q=>q.ageMonths+=months);
+  p.lates=p.lates.filter(l=>l.ageMonths<LATE_EXPIRE);
+  p.inquiries=p.inquiries.filter(q=>q.ageMonths<24);
+  return p;
+}
+/* events: [{type, month}] applied at start of that month; returns months+1 points (0..months) */
+function simulate(profile,events,months){
+  const p=cloneProfile(profile);const out=[];
+  const byMonth={};(events||[]).forEach(e=>{(byMonth[e.month]=byMonth[e.month]||[]).push(e.type);});
+  for(let m=0;m<=months;m++){
+    (byMonth[m]||[]).forEach(t=>{if(EVENTS[t])EVENTS[t].apply(p);});
+    const r=computeScore(p);
+    out.push({month:m,score:r.score,factors:r.factors,utilization:p.utilization});
+    ageProfile(p,1);
+  }
+  return out;
+}
+function recoveryMonth(traj,baseline,within){
+  within=within===undefined?5:within;
+  let damaged=false;
+  for(let i=0;i<traj.length;i++){
+    const gap=baseline[i].score-traj[i].score;
+    if(gap>within)damaged=true;
+    else if(damaged)return i;
+  }
+  return -1;
+}
+
+/* ---------- UI ---------- */
+const $=id=>document.getElementById(id);
+const LATE_LABELS=["無遲繳","30 天","60 天","90 天以上"];
+let eventList=[]; /* all applied at month 1 so month 0 shows the starting score */
+function readProfile(){
+  const lateSev=[0,30,60,90][+$("inLate").value];
+  const inq=+$("inInq").value;
+  return{utilization:+$("inUtil").value/100,
+    oldestMonths:Math.round(+$("inAge").value*12),
+    mixTypes:+$("inMix").value,
+    lates:lateSev?[{severity:lateSev,ageMonths:+$("inLateAge").value}]:[],
+    inquiries:Array.from({length:inq},(_,i)=>({ageMonths:Math.min(11,i*3)}))};
+}
+function syncOutputs(){
+  $("oUtil").textContent=$("inUtil").value+"%";
+  $("oAge").textContent=(+$("inAge").value)+" 年";
+  $("oInq").textContent=$("inInq").value+" 次";
+  $("oMix").textContent=$("inMix").value+" 種";
+  $("oLate").textContent=LATE_LABELS[+$("inLate").value];
+  $("oLateAge").textContent=$("inLateAge").value+" 個月前";
+}
+const FACTOR_COLORS={payment:"#38bdf8",utilization:"#34d399",history:"#a78bfa",newCredit:"#f59e0b",mix:"#fb7185"};
+function renderFactors(factors){
+  $("factors").innerHTML=Object.keys(WEIGHTS).map(k=>{
+    const v=factors[k];
+    return '<div class="factor"><div class="row"><span>'+FACTOR_LABELS[k]+
+      ' <span class="mut">（權重 '+(WEIGHTS[k]*100)+'%）</span></span><b>'+v.toFixed(0)+' / 100</b></div>'+
+      '<div class="bar"><div class="fill" style="width:'+v.toFixed(1)+'%;background:'+FACTOR_COLORS[k]+'"></div></div></div>';
+  }).join("");
+}
+function ctx2d(cv){try{return cv&&cv.getContext?cv.getContext("2d"):null;}catch(e){return null;}}
+function drawTraj(traj,base){
+  const cv=$("trajCv"),ctx=ctx2d(cv);if(!ctx)return;
+  const W=cv.width,H=cv.height,pad={l:48,r:16,t:16,b:36};
+  ctx.clearRect(0,0,W,H);
+  let lo=850,hi=300;
+  traj.concat(base).forEach(p=>{lo=Math.min(lo,p.score);hi=Math.max(hi,p.score);});
+  lo=Math.max(300,Math.floor((lo-25)/10)*10);hi=Math.min(850,Math.ceil((hi+25)/10)*10);
+  const X=m=>pad.l+m/60*(W-pad.l-pad.r);
+  const Y=s=>H-pad.b-(s-lo)/(hi-lo)*(H-pad.t-pad.b);
+  ctx.strokeStyle="#334155";ctx.fillStyle="#94a3b8";ctx.font="12px system-ui";
+  ctx.beginPath();ctx.moveTo(pad.l,pad.t);ctx.lineTo(pad.l,H-pad.b);ctx.lineTo(W-pad.r,H-pad.b);ctx.stroke();
+  for(let i=0;i<=4;i++){const s=lo+(hi-lo)*i/4;ctx.fillText(String(Math.round(s)),10,Y(s)+4);
+    ctx.strokeStyle="rgba(51,65,85,.5)";ctx.beginPath();ctx.moveTo(pad.l,Y(s));ctx.lineTo(W-pad.r,Y(s));ctx.stroke();}
+  [0,12,24,36,48,60].forEach(m=>ctx.fillText(m===0?"現在":m+"月",X(m)-10,H-pad.b+18));
+  const plot=(pts,color,dash)=>{ctx.strokeStyle=color;ctx.lineWidth=2.5;ctx.setLineDash(dash||[]);
+    ctx.beginPath();pts.forEach((p,i)=>{i?ctx.lineTo(X(p.month),Y(p.score)):ctx.moveTo(X(p.month),Y(p.score));});
+    ctx.stroke();ctx.setLineDash([]);ctx.lineWidth=1;};
+  plot(base,"#94a3b8",[6,5]);
+  plot(traj,"#38bdf8");
+  ctx.fillStyle="#38bdf8";
+  traj.forEach(p=>{if(p.month%6===0){ctx.beginPath();ctx.arc(X(p.month),Y(p.score),3.5,0,7);ctx.fill();}});
+}
+let lastTraj=null,lastBase=null;
+function run(){
+  syncOutputs();
+  const profile=readProfile();
+  const now=computeScore(profile);
+  const b=band(now.score);
+  $("bigScore").textContent=now.score;
+  $("bigScore").style.color=b.color;
+  $("bandLab").textContent=b.label;
+  $("bandLab").style.color=b.color;
+  const worst=Object.keys(WEIGHTS).sort((x,y)=>now.factors[x]-now.factors[y])[0];
+  $("scoreNote").textContent="目前最弱的因子是「"+FACTOR_LABELS[worst]+"」（子分數 "+now.factors[worst].toFixed(0)+
+    "/100，權重 "+(WEIGHTS[worst]*100)+"%）。提醒：這是示意模型的分數，不是任何徵信機構的真實評分。";
+  renderFactors(now.factors);
+  lastBase=simulate(profile,[],60);
+  lastTraj=simulate(profile,eventList.map(t=>({type:t,month:1})),60);
+  drawTraj(lastTraj,lastBase);
+  $("eventLog").innerHTML=eventList.length
+    ?eventList.map(t=>"<li>第 1 個月："+EVENTS[t].label+"</li>").join("")
+    :"<li>尚未加入事件——點上方按鈕試試遲繳或還清卡債的影響。</li>";
+  const rows=[0,1,3,6,12,24,36,60].map(m=>{
+    const d=lastTraj[m].score-lastBase[m].score;
+    return "<tr><td>"+(m===0?"現在":"+"+m+" 個月")+"</td><td>"+lastTraj[m].score+"</td><td>"+lastBase[m].score+
+      "</td><td>"+(d>0?"+"+d:d)+"</td></tr>";
+  }).join("");
+  $("trajTable").querySelector("tbody").innerHTML=rows;
+}
+const PRESETS={
+  good:{inUtil:8,inAge:15,inInq:0,inMix:4,inLate:0,inLateAge:6},
+  newbie:{inUtil:40,inAge:0.5,inInq:2,inMix:1,inLate:0,inLateAge:6},
+  maxed:{inUtil:96,inAge:8,inInq:1,inMix:2,inLate:0,inLateAge:6},
+  late:{inUtil:30,inAge:10,inInq:0,inMix:3,inLate:2,inLateAge:3}
+};
+document.querySelectorAll("[data-preset]").forEach(btn=>btn.addEventListener("click",()=>{
+  const p=PRESETS[btn.dataset.preset];if(!p)return;
+  Object.keys(p).forEach(k=>{$(k).value=p[k];});run();
+}));
+document.querySelectorAll("[data-event]").forEach(btn=>btn.addEventListener("click",()=>{
+  eventList.push(btn.dataset.event);run();
+}));
+$("clearEvents").addEventListener("click",()=>{eventList=[];run();});
+["inUtil","inAge","inInq","inMix","inLate","inLateAge"].forEach(id=>{
+  $(id).addEventListener("input",run);
+});
+run();
+
+window.__app={WEIGHTS,FACTOR_LABELS,LATE_PENALTY,utilizationScore,paymentScore,historyScore,
+  newCreditScore,mixScore,factorScores,computeScore,band,cloneProfile,EVENTS,ageProfile,
+  simulate,recoveryMonth,readProfile,getEvents:()=>eventList.slice(),
+  getLastTraj:()=>lastTraj,getLastBase:()=>lastBase,run};
+</script>
+</body>
+</html>
